@@ -72,6 +72,14 @@
         color: #718096;
         font-size: 12px;
       }
+      .cut-line {
+        display: none;
+        stroke: #f0785d;
+        stroke-width: 4;
+        stroke-dasharray: 9 7;
+        stroke-linecap: round;
+        pointer-events: none;
+      }
     </style>
   </head>
   <body>
@@ -79,20 +87,16 @@
       <p class="title" id="title">도형의 점을 끌어 보세요</p>
       <svg id="grid" viewBox="0 0 560 560" aria-label="도형의 점을 드래그하는 격자">
         <g id="grid-lines"></g>
-        <polygon id="polygon" class="shape"></polygon>
-        <circle id="circle-shape" class="shape"></circle>
-        <line id="radius-line"></line>
-        <g id="vertices"></g>
+        <g id="shapes"></g>
+        <line id="cut-line" class="cut-line"></line>
       </svg>
       <p class="help" id="help">점은 격자 칸에 맞춰 움직여요. 점을 잡아 끌어 보세요.</p>
     </div>
     <script>
       const svg = document.getElementById("grid");
-      const polygon = document.getElementById("polygon");
-      const circleShape = document.getElementById("circle-shape");
-      const radiusLine = document.getElementById("radius-line");
-      const verticesGroup = document.getElementById("vertices");
       const gridGroup = document.getElementById("grid-lines");
+      const shapesGroup = document.getElementById("shapes");
+      const cutLineElement = document.getElementById("cut-line");
       const title = document.getElementById("title");
       const help = document.getElementById("help");
       const minPixel = 38;
@@ -101,8 +105,18 @@
       const maxCoord = 6;
       const spacing = (maxPixel - minPixel) / (maxCoord - minCoord);
       let points = [];
-      let activeIndex = null;
+      let pieces = null;
       let componentArgs = {};
+      let activeVertex = null;
+      let activePiece = null;
+      let cutStart = null;
+      let draftCutLine = null;
+
+      const scissorsCursor = 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2724%27 height=%2724%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27%23f0785d%27 d=%27M6 3a3 3 0 1 0 2.8 4.1L11 9l2-1-2.7-2.2A3 3 0 0 0 6 3zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm-12 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm12 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM7 8l11 9-1 1L6 10l1-2z%27/%3E%3C/svg%3E") 2 2, crosshair';
+
+      function clonePoints(source) {
+        return source.map((point) => [Number(point[0]), Number(point[1])]);
+      }
 
       function toPixel(point) {
         return [
@@ -136,121 +150,242 @@
       }
 
       function render() {
-        const isCircle = componentArgs.shape_name === "원";
-        polygon.style.display = isCircle ? "none" : "";
-        circleShape.style.display = isCircle ? "" : "none";
-        radiusLine.style.display = isCircle ? "" : "none";
-        if (isCircle) {
-          const [center, edge] = points;
-          const [cx, cy] = toPixel(center);
-          const [ex, ey] = toPixel(edge);
-          const radius = Math.hypot(ex - cx, ey - cy);
-          circleShape.setAttribute("cx", cx);
-          circleShape.setAttribute("cy", cy);
-          circleShape.setAttribute("r", radius);
-          radiusLine.setAttribute("x1", cx);
-          radiusLine.setAttribute("y1", cy);
-          radiusLine.setAttribute("x2", ex);
-          radiusLine.setAttribute("y2", ey);
-        } else {
-          polygon.setAttribute("points", points.map((point) => toPixel(point).join(",")).join(" "));
-        }
-        verticesGroup.replaceChildren();
-        points.forEach((point, index) => {
-          const [x, y] = toPixel(point);
-          const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-          circle.setAttribute("cx", x);
-          circle.setAttribute("cy", y);
-          circle.setAttribute("r", "9");
-          circle.setAttribute("class", `vertex${activeIndex === index ? " dragging" : ""}`);
-          circle.dataset.index = index;
-          const circleLabel = index === 0 ? "원의 중심" : "원의 반지름 끝점";
-          circle.setAttribute(
-            "aria-label",
-            isCircle ? circleLabel : `꼭짓점 ${String.fromCharCode(65 + index)}`
+        svg.style.cursor = componentArgs.cut_mode ? scissorsCursor : "";
+        shapesGroup.replaceChildren();
+        const displayedPieces = pieces && pieces.length ? pieces : [points];
+        displayedPieces.forEach((shapePoints, pieceIndex) => {
+          const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+          polygon.setAttribute(
+            "points",
+            shapePoints.map((point) => toPixel(point).join(",")).join(" ")
           );
-          const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-          label.setAttribute("x", x + 12);
-          label.setAttribute("y", y - 10);
-          label.setAttribute("class", "label");
-          label.textContent = isCircle
-            ? (index === 0 ? "중심" : "반지름")
-            : String.fromCharCode(65 + index);
-          verticesGroup.append(circle, label);
+          polygon.setAttribute("class", "shape");
+          if (pieces && pieces.length) {
+            polygon.dataset.pieceIndex = pieceIndex;
+            const colors = componentArgs.piece_colors || [];
+            if (colors.length) {
+              const color = colors[pieceIndex % colors.length];
+              polygon.style.fill = color.fill;
+              polygon.style.stroke = color.stroke;
+            }
+          }
+          shapesGroup.append(polygon);
+
+          if (pieces && pieces.length) return;
+          shapePoints.forEach((point, index) => {
+            const [x, y] = toPixel(point);
+            const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            circle.setAttribute("cx", x);
+            circle.setAttribute("cy", y);
+            circle.setAttribute("r", "9");
+            circle.setAttribute(
+              "class",
+              `vertex${activeVertex === index ? " dragging" : ""}`
+            );
+            circle.dataset.index = index;
+            circle.setAttribute(
+              "aria-label",
+              `꼭짓점 ${String.fromCharCode(65 + index)}`
+            );
+            const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            label.setAttribute("x", x + 12);
+            label.setAttribute("y", y - 10);
+            label.setAttribute("class", "label");
+            label.textContent = String.fromCharCode(65 + index);
+            shapesGroup.append(circle, label);
+          });
         });
+
+        const visibleCutLine = draftCutLine || componentArgs.cut_line;
+        if (visibleCutLine && visibleCutLine.length === 2) {
+          const [start, end] = visibleCutLine.map(toPixel);
+          cutLineElement.setAttribute("x1", start[0]);
+          cutLineElement.setAttribute("y1", start[1]);
+          cutLineElement.setAttribute("x2", end[0]);
+          cutLineElement.setAttribute("y2", end[1]);
+          cutLineElement.style.display = "inline";
+        } else {
+          cutLineElement.style.display = "none";
+        }
       }
 
-      function pointFromEvent(event) {
+      function worldPointFromEvent(event) {
         const cursor = svg.createSVGPoint();
         cursor.x = event.clientX;
         cursor.y = event.clientY;
         const local = cursor.matrixTransform(svg.getScreenCTM().inverse());
-        const x = Math.round(minCoord + (local.x - minPixel) / spacing);
-        const y = Math.round(maxCoord - (local.y - minPixel) / spacing);
+        const x = minCoord + (local.x - minPixel) / spacing;
+        const y = maxCoord - (local.y - minPixel) / spacing;
         return [
           Math.max(componentArgs.min_coord, Math.min(componentArgs.max_coord, x)),
           Math.max(componentArgs.min_coord, Math.min(componentArgs.max_coord, y)),
         ];
       }
 
-      function sendValue() {
+      function pointFromEvent(event) {
+        return worldPointFromEvent(event).map(Math.round);
+      }
+
+      function sendValue(value) {
         window.parent.postMessage(
-          { isStreamlitMessage: true, type: "streamlit:setComponentValue", value: points },
+          { isStreamlitMessage: true, type: "streamlit:setComponentValue", value },
           "*"
         );
       }
 
+      function clamp(value, minimum, maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+      }
+
+      function moveVertex(index, nextPoint) {
+        const constraint = componentArgs.constraint;
+        if (constraint === "parallelogram" && points.length === 4) {
+          const followingIndex = (index + 1) % 4;
+          const dx = nextPoint[0] - points[index][0];
+          const dy = nextPoint[1] - points[index][1];
+          const minDx = Math.max(
+            componentArgs.min_coord - points[index][0],
+            componentArgs.min_coord - points[followingIndex][0]
+          );
+          const maxDx = Math.min(
+            componentArgs.max_coord - points[index][0],
+            componentArgs.max_coord - points[followingIndex][0]
+          );
+          const minDy = Math.max(
+            componentArgs.min_coord - points[index][1],
+            componentArgs.min_coord - points[followingIndex][1]
+          );
+          const maxDy = Math.min(
+            componentArgs.max_coord - points[index][1],
+            componentArgs.max_coord - points[followingIndex][1]
+          );
+          const shiftX = clamp(dx, minDx, maxDx);
+          const shiftY = clamp(dy, minDy, maxDy);
+          points[index] = [points[index][0] + shiftX, points[index][1] + shiftY];
+          points[followingIndex] = [
+            points[followingIndex][0] + shiftX,
+            points[followingIndex][1] + shiftY,
+          ];
+        } else if (constraint === "rectangle" && points.length === 4) {
+          const leftIndices = [0, 3];
+          const bottomIndices = [0, 1];
+          const sameXIndex = [3, 2, 1, 0][index];
+          const sameYIndex = [1, 0, 3, 2][index];
+          const leftX = points[leftIndices[0]][0];
+          const rightX = points[1][0];
+          const bottomY = points[0][1];
+          const topY = points[2][1];
+          nextPoint[0] = leftIndices.includes(index)
+            ? clamp(nextPoint[0], componentArgs.min_coord, rightX - 1)
+            : clamp(nextPoint[0], leftX + 1, componentArgs.max_coord);
+          nextPoint[1] = bottomIndices.includes(index)
+            ? clamp(nextPoint[1], componentArgs.min_coord, topY - 1)
+            : clamp(nextPoint[1], bottomY + 1, componentArgs.max_coord);
+          points[index] = [nextPoint[0], nextPoint[1]];
+          points[sameXIndex][0] = nextPoint[0];
+          points[sameYIndex][1] = nextPoint[1];
+        } else if (constraint === "trapezoid" && points.length === 4) {
+          const partnerIndex = index < 2 ? 1 - index : 5 - index;
+          const isBottomBase = index < 2;
+          const leftIndex = isBottomBase ? 0 : 3;
+          const rightIndex = isBottomBase ? 1 : 2;
+          const baseY = isBottomBase ? points[2][1] : points[0][1];
+          nextPoint[0] = index === leftIndex
+            ? clamp(nextPoint[0], componentArgs.min_coord, points[rightIndex][0] - 1)
+            : clamp(nextPoint[0], points[leftIndex][0] + 1, componentArgs.max_coord);
+          nextPoint[1] = isBottomBase
+            ? clamp(nextPoint[1], componentArgs.min_coord, baseY - 1)
+            : clamp(nextPoint[1], baseY + 1, componentArgs.max_coord);
+          points[index] = [nextPoint[0], nextPoint[1]];
+          points[partnerIndex][1] = nextPoint[1];
+        } else {
+          points[index] = nextPoint;
+        }
+      }
+
+      function moveActivePiece(event) {
+        const current = worldPointFromEvent(event);
+        const deltaX = current[0] - activePiece.start[0];
+        const deltaY = current[1] - activePiece.start[1];
+        const source = activePiece.source[activePiece.index];
+        const minDx = Math.max(...source.map((point) => componentArgs.min_coord - point[0]));
+        const maxDx = Math.min(...source.map((point) => componentArgs.max_coord - point[0]));
+        const minDy = Math.max(...source.map((point) => componentArgs.min_coord - point[1]));
+        const maxDy = Math.min(...source.map((point) => componentArgs.max_coord - point[1]));
+        const shiftX = clamp(deltaX, minDx, maxDx);
+        const shiftY = clamp(deltaY, minDy, maxDy);
+        pieces = activePiece.source.map((piece, index) =>
+          index === activePiece.index
+            ? piece.map((point) => [point[0] + shiftX, point[1] + shiftY])
+            : clonePoints(piece)
+        );
+        render();
+      }
+
       svg.addEventListener("pointerdown", (event) => {
-        const vertex = event.target.closest("[data-index]");
-        if (!vertex) return;
-        activeIndex = Number(vertex.dataset.index);
+        if (componentArgs.cut_mode) {
+          cutStart = pointFromEvent(event);
+          draftCutLine = [cutStart, cutStart];
+        } else if (pieces && event.target.closest("[data-piece-index]")) {
+          const polygon = event.target.closest("[data-piece-index]");
+          activePiece = {
+            index: Number(polygon.dataset.pieceIndex),
+            start: worldPointFromEvent(event),
+            source: pieces.map((piece) => clonePoints(piece)),
+          };
+        } else {
+          const vertex = event.target.closest("[data-index]");
+          if (!vertex) return;
+          activeVertex = Number(vertex.dataset.index);
+        }
         svg.setPointerCapture(event.pointerId);
         render();
         event.preventDefault();
       });
 
       svg.addEventListener("pointermove", (event) => {
-        if (activeIndex === null) return;
-        const nextPoint = pointFromEvent(event);
-        if (componentArgs.shape_name === "원" && activeIndex === 0) {
-          const dx = nextPoint[0] - points[0][0];
-          const dy = nextPoint[1] - points[0][1];
-          const minDx = Math.max(
-            componentArgs.min_coord - points[0][0],
-            componentArgs.min_coord - points[1][0]
-          );
-          const maxDx = Math.min(
-            componentArgs.max_coord - points[0][0],
-            componentArgs.max_coord - points[1][0]
-          );
-          const minDy = Math.max(
-            componentArgs.min_coord - points[0][1],
-            componentArgs.min_coord - points[1][1]
-          );
-          const maxDy = Math.min(
-            componentArgs.max_coord - points[0][1],
-            componentArgs.max_coord - points[1][1]
-          );
-          const shiftX = Math.max(minDx, Math.min(maxDx, dx));
-          const shiftY = Math.max(minDy, Math.min(maxDy, dy));
-          points = points.map((point) => [point[0] + shiftX, point[1] + shiftY]);
-        } else if (
-          componentArgs.shape_name !== "원" ||
-          activeIndex !== 1 ||
-          nextPoint[0] !== points[0][0] ||
-          nextPoint[1] !== points[0][1]
-        ) {
-          points[activeIndex] = nextPoint;
+        if (componentArgs.cut_mode && cutStart) {
+          draftCutLine = [cutStart, pointFromEvent(event)];
+          render();
+        } else if (activePiece) {
+          moveActivePiece(event);
+        } else if (activeVertex !== null) {
+          moveVertex(activeVertex, pointFromEvent(event));
+          render();
+        } else {
+          return;
         }
         render();
         event.preventDefault();
       });
 
-      function finishDrag() {
-        if (activeIndex === null) return;
-        activeIndex = null;
+      function finishDrag(event) {
+        if (componentArgs.cut_mode && cutStart) {
+          const cutLine = [cutStart, pointFromEvent(event)];
+          cutStart = null;
+          if (
+            event.type !== "pointercancel"
+            && (cutLine[0][0] !== cutLine[1][0] || cutLine[0][1] !== cutLine[1][1])
+          ) {
+            draftCutLine = cutLine;
+            sendValue({ cut_line: cutLine });
+          } else {
+            draftCutLine = null;
+          }
+        } else if (activePiece) {
+          if (event.type === "pointerup") moveActivePiece(event);
+          sendValue({ pieces });
+          activePiece = null;
+        } else if (activeVertex !== null) {
+          if (event.type === "pointerup") {
+            moveVertex(activeVertex, pointFromEvent(event));
+          }
+          sendValue(points);
+          activeVertex = null;
+        } else {
+          return;
+        }
         render();
-        sendValue();
       }
 
       svg.addEventListener("pointerup", finishDrag);
@@ -259,14 +394,27 @@
       window.addEventListener("message", (event) => {
         if (event.data.type !== "streamlit:render") return;
         componentArgs = event.data.args;
-        points = componentArgs.points.map((point) => [Number(point[0]), Number(point[1])]);
-        const isCircle = componentArgs.shape_name === "원";
-        title.textContent = isCircle
-          ? "원의 중심이나 둘레 위 점을 끌어 보세요"
+        points = clonePoints(componentArgs.points);
+        pieces = componentArgs.pieces
+          ? componentArgs.pieces.map(clonePoints)
+          : null;
+        draftCutLine = null;
+        title.textContent = pieces
+          ? "조각을 끌어 잘린 선을 맞춰 보세요"
           : `${componentArgs.shape_name} 꼭짓점을 끌어 보세요`;
-        help.textContent = isCircle
-          ? "중심은 원을 옮기고, 둘레 위 점은 반지름을 바꿔요."
-          : "꼭짓점은 격자 칸에 맞춰 움직여요. 점을 잡아 끌어 보세요.";
+        if (componentArgs.cut_mode) {
+          help.textContent = "자를 선을 시작점부터 끝점까지 드래그해 그려 보세요.";
+        } else if (pieces) {
+          help.textContent = "조각을 드래그해 원래 위치에 맞추면 자동으로 붙어요.";
+        } else if (componentArgs.constraint === "parallelogram") {
+          help.textContent = "꼭짓점을 움직여도 마주 보는 변은 항상 평행해요.";
+        } else if (componentArgs.constraint === "trapezoid") {
+          help.textContent = "꼭짓점을 움직여도 윗변과 아랫변은 항상 평행해요.";
+        } else if (componentArgs.constraint === "rectangle") {
+          help.textContent = "꼭짓점을 움직여도 네 각이 직각으로 유지돼요.";
+        } else {
+          help.textContent = "꼭짓점은 격자 칸에 맞춰 움직여요. 점을 잡아 끌어 보세요.";
+        }
         drawGrid();
         render();
       });
