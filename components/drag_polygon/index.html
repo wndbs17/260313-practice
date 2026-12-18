@@ -67,6 +67,7 @@
         font-weight: 700;
         pointer-events: none;
       }
+      .label.dark-background { fill: #fff; }
       .help {
         margin: 7px 2px 0;
         color: #718096;
@@ -125,6 +126,24 @@
         ];
       }
 
+      function isDarkColor(color) {
+        const channels = color.match(/\d+(?:\.\d+)?/g)?.slice(0, 3).map(Number);
+        if (!channels || channels.length !== 3) return false;
+        const luminance = channels
+          .map((channel) => {
+            const value = channel / 255;
+            return value <= 0.04045
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4;
+          })
+          .reduce(
+            (total, value, index) =>
+              total + value * [0.2126, 0.7152, 0.0722][index],
+            0
+          );
+        return luminance < 0.179;
+      }
+
       function drawGrid() {
         const lines = [];
         for (let value = minCoord; value <= maxCoord; value += 1) {
@@ -172,6 +191,9 @@
           shapesGroup.append(polygon);
 
           if (pieces && pieces.length) return;
+          const labelClass = isDarkColor(window.getComputedStyle(polygon).fill)
+            ? "label dark-background"
+            : "label";
           shapePoints.forEach((point, index) => {
             const [x, y] = toPixel(point);
             const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
@@ -190,7 +212,7 @@
             const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
             label.setAttribute("x", x + 12);
             label.setAttribute("y", y - 10);
-            label.setAttribute("class", "label");
+            label.setAttribute("class", labelClass);
             label.textContent = String.fromCharCode(65 + index);
             shapesGroup.append(circle, label);
           });
@@ -239,6 +261,9 @@
 
       function moveVertex(index, nextPoint) {
         const constraint = componentArgs.constraint;
+        if (componentArgs.axis === "vertical") {
+          nextPoint[0] = Math.max(1, nextPoint[0]);
+        }
         if (constraint === "parallelogram" && points.length === 4) {
           const followingIndex = (index + 1) % 4;
           const dx = nextPoint[0] - points[index][0];

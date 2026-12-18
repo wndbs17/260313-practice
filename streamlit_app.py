@@ -69,6 +69,57 @@ st.markdown(
     .hint { color:#53657c; background:#e9f7f5; padding:.8rem 1rem;
       border-left:4px solid #13a39b; border-radius:8px; margin:.6rem 0 1rem; }
     .stButton > button { border-radius:10px; font-weight:700; }
+    [class*="st-key-select_shape_"] button,
+    .st-key-cut_shape_button button,
+    [class*="st-key-reset_practice_"] button,
+    [class*="st-key-reset_quiz_"] button {
+      background:#e9f7f5 !important; color:#102a43 !important;
+      border:1px solid #087f8c !important;
+    }
+    [class*="st-key-select_shape_"] button *,
+    .st-key-cut_shape_button button *,
+    [class*="st-key-reset_practice_"] button *,
+    [class*="st-key-reset_quiz_"] button * { color:inherit !important; }
+    [class*="st-key-select_shape_"] button:hover,
+    .st-key-cut_shape_button button:hover,
+    [class*="st-key-reset_practice_"] button:hover,
+    [class*="st-key-reset_quiz_"] button:hover {
+      background:#d1efeb !important;
+    }
+    [class*="st-key-select_shape_"] button[data-testid="stBaseButton-primary"] {
+      background:#087f8c !important; color:#fff !important;
+      border-color:#087f8c !important;
+    }
+    [class*="st-key-select_shape_"] button[data-testid="stBaseButton-primary"] * {
+      color:#fff !important;
+    }
+    [class*="st-key-select_shape_"] button[data-testid="stBaseButton-primary"]:hover {
+      background:#066c75 !important;
+    }
+    .st-key-cut_shape_button button[data-testid="stBaseButton-primary"] {
+      background:#f0785d !important; color:#fff !important;
+      border-color:#f0785d !important;
+    }
+    .st-key-cut_shape_button button[data-testid="stBaseButton-primary"] * {
+      color:#fff !important;
+    }
+    .st-key-cut_shape_button button[data-testid="stBaseButton-primary"]:hover {
+      background:#d85e46 !important;
+    }
+    .st-key-shape_measurements [data-testid="stMarkdownContainer"],
+    .st-key-shape_measurements [data-testid="stMarkdownContainer"] *,
+    .st-key-shape_measurements [data-testid="stCaptionContainer"],
+    .st-key-shape_measurements [data-testid="stCaptionContainer"] *,
+    .st-key-shape_measurements [data-testid="stMetric"],
+    .st-key-shape_measurements [data-testid="stMetric"] * { color:#000 !important; }
+    .st-key-quiz_selection [data-testid="stMarkdownContainer"],
+    .st-key-quiz_selection [data-testid="stMarkdownContainer"] * {
+      color:#000 !important;
+    }
+    [class*="st-key-area_answer_"] [data-testid="stWidgetLabel"],
+    [class*="st-key-area_answer_"] [data-testid="stWidgetLabel"] * {
+      color:#000 !important;
+    }
     h2, h3 { color:#172b4d; }
     </style>
     """,
@@ -206,10 +257,16 @@ def draggable_polygon(
         if key_prefix
         else f"practice_points_{shape_name}"
     )
-    widget_key = (
+    widget_key_base = (
         f"{key_prefix}_drag_polygon_{shape_name}"
         if key_prefix
         else f"drag_polygon_{shape_name}"
+    )
+    reset_version_key = f"{widget_key_base}_reset_version"
+    widget_key = (
+        f"{widget_key_base}_{st.session_state.get(reset_version_key, 0)}"
+        if show_reset
+        else widget_key_base
     )
     reset_key = (
         f"reset_{key_prefix}_{shape_name}"
@@ -220,7 +277,9 @@ def draggable_polygon(
     if show_reset and st.button(reset_label, key=reset_key):
         points = initial_points
         st.session_state[state_key] = points
-        st.session_state.pop(widget_key, None)
+        reset_version = st.session_state.get(reset_version_key, 0) + 1
+        st.session_state[reset_version_key] = reset_version
+        widget_key = f"{widget_key_base}_{reset_version}"
     updated_points = drag_polygon_component(
         points=points,
         shape_name=shape_name,
@@ -523,13 +582,6 @@ def render_practice(focus_mission=None):
             if cut_line
             else ("✂️ 자르기 취소" if cut_mode else "✂️ 도형 자르기")
         )
-        if cut_line:
-            st.markdown(
-                "<style>.st-key-cut_shape_button button {"
-                "background:#f0785d!important;color:white!important;"
-                "border-color:#f0785d!important;}</style>",
-                unsafe_allow_html=True,
-            )
         clicked_cut = st.button(
             cut_button_label,
             key="cut_shape_button",
@@ -613,11 +665,12 @@ def render_practice(focus_mission=None):
         complete_mission("mission_vertex_moved")
     pieces = st.session_state.get(cut_data_key)
     with left:
-        show_measurements(
-            st.session_state.get(points_key, initial_points),
-            shape_name,
-            pieces=pieces["pieces"] if pieces else None,
-        )
+        with st.container(key="shape_measurements"):
+            show_measurements(
+                st.session_state.get(points_key, initial_points),
+                shape_name,
+                pieces=pieces["pieces"] if pieces else None,
+            )
 
 
 def new_symmetry_question():
@@ -879,6 +932,7 @@ def render_quiz(focus_mission=None):
         ["대칭 도형 완성", "똑같이 그려보기", "넓이 맞히기"],
         horizontal=True,
         label_visibility="collapsed",
+        key="quiz_selection",
     )
     st.divider()
     if quiz == "대칭 도형 완성":
